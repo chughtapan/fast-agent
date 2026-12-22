@@ -1232,3 +1232,14 @@ async def test_wait_for_transport_closed_returns_when_server_output_ends() -> No
 
         with pytest.raises(MCPError, match="Connection closed"):
             await connection.list_tools()
+
+
+def test_skills_v2_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    monkeypatch.setitem(sys.modules, "mcp_skills_v2", None)
+    transport = streamable_http_client("https://example.test/mcp")
+    callbacks = MCPClientCallbackRuntime(server_name="test-server", server_config=None)
+    assert not MCPClientConnection(transport, callbacks).skills_v2
+    with pytest.raises(RuntimeError, match="uv sync --extra skills-v2"):
+        MCPClientConnection(transport, callbacks, skills_v2=True)

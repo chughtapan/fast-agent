@@ -56,56 +56,65 @@ async def test_sdk_skills(tmp_path: Path, mode: Literal["legacy", "modern"]) -> 
 
 @pytest.mark.integration
 @pytest.mark.asyncio
-async def test_v2_disclosure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    script = tmp_path / "server.py"
-    script.write_text("""
-from mcp.server import MCPServer
-from mcp_skills_v2 import Skill, Skills
+async def test_v2_disclosure(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("mcp_skills_v2")
+    from mcp_types import ReadResourceResult, TextResourceContents
 
-sample = Skill("sample", "Read an example", "Call example.")
+    from fast_agent.skills.mcp_runtime import McpSkillError
 
-@sample.tool()
-def example() -> str:
-    return "ok"
-
-if __name__ == "__main__":
-    MCPServer("sample", extensions=[Skills(sample)]).run(transport="stdio")
-""")
+    script = Path(__file__).resolve().parents[3] / "examples/mcp/skills-v2/bookshop.py"
     server = MCPServerSettings(
-        name="skills",
+        name="shop",
         transport="stdio",
         command=sys.executable,
         args=[str(script)],
         protocol_mode="modern",
         skills_v2=True,
     )
-    config = Settings(mcp=MCPSettings(servers={"skills": server}))
+    config = Settings(mcp=MCPSettings(servers={"shop": server}))
     context = Context(config=config, server_registry=ServerRegistry(config=config))
     async with MCPAggregator(
-        server_names=["skills"], connection_persistence=True, context=context
+        server_names=["shop"], connection_persistence=True, context=context
     ) as agg:
+
+        async def tools() -> list[str]:
+            return [t.name for t in (await agg.list_tools()).tools]
+
+        async def check_initial_catalog() -> None:
+            assert await tools() == ["shop__store_hours"]
+            assert "shop://policy" not in (await agg.list_resources("shop"))["shop"]
+            assert not (await agg.list_resource_templates("shop"))["shop"]
+
         [registry] = await agg.list_mcp_skill_registries()
-        [skill] = registry.skills
-        assert not (await agg.list_tools()).tools
-        await agg.get_skill(skill.uri, "skills")
-        assert not (await agg.list_tools()).tools
-        await agg.mcp_skills.read_skill_or_file("skills", uri=skill.uri)
-        assert [t.name for t in (await agg.list_tools()).tools] == ["skills__example"]
-        assert not (await agg.call_tool("skills__example", {})).is_error
-        agg.mcp_skills.mark_stale("skills")
-        assert not (await agg.list_tools()).tools
+        skills = {skill.name: skill.uri for skill in registry.skills}
+        shipping = skills["shipping"]
+        detail = await agg.get_skill(shipping, "shop")
+        assert detail.resources and detail.resource_templates
+        await check_initial_catalog()
 
-        from mcp_types import ReadResourceResult, TextResourceContents
-
-        from fast_agent.skills.mcp_runtime import McpSkillError
+        await agg.mcp_skills.read_skill_or_file("shop", uri=shipping)
+        assert set(await tools()) == {"shop__store_hours", "shop__lookup_order"}
+        order = await agg.call_tool("shop__lookup_order", {"order_id": "123"})
+        assert not order.is_error
+        [template] = (await agg.list_resource_templates("shop"))["shop"]
+        assert template.uri_template == "shop://orders/{order_id}/delivery"
+        result = await agg.get_resource("shop://orders/123/delivery", "shop")
+        assert getattr(result.contents[0], "text", None) == "Order 123 arrives on Friday."
+        await agg.mcp_skills.read_skill_or_file("shop", uri=skills["refunds"])
+        assert sorted(await tools()) == [
+            "shop__issue_refund",
+            "shop__lookup_order",
+            "shop__store_hours",
+        ]
+        assert (await agg.list_resources("shop"))["shop"].count("shop://policy") == 1
+        agg.mcp_skills.mark_stale("shop")
+        await check_initial_catalog()
 
         async def tampered(*args: object, **kwargs: object) -> ReadResourceResult:
-            return ReadResourceResult(
-                contents=[TextResourceContents(uri=skill.uri, text="altered")]
-            )
+            return ReadResourceResult(contents=[TextResourceContents(uri=shipping, text="altered")])
 
         agg.mcp_skills.clear_all()
         monkeypatch.setattr(agg, "get_resource", tampered)
         with pytest.raises(McpSkillError):
-            await agg.mcp_skills.read_skill_or_file("skills", uri=skill.uri)
-        assert not (await agg.list_tools()).tools
+            await agg.mcp_skills.read_skill_or_file("shop", uri=shipping)
+        await check_initial_catalog()

@@ -686,7 +686,7 @@ class MCPAggregator(ContextDependent):
 
         self._app_integration_configs: dict[str, AppServerConfig] = {}
         self._mcp_skill_registries: dict[str, McpSkillRegistry] = {}
-        self._mcp_skills = McpSkillRuntimeManager(self)
+        self._mcp_skills = McpSkillRuntimeManager(self, server_config=self._server_config)
         self._events: EventSubscriptionManager | None = None
         self._tasks: McpTaskManager | None = None
         self._configured_events_started = False
@@ -1361,9 +1361,9 @@ class MCPAggregator(ContextDependent):
         seen = {t.namespaced_tool_name: t for items in by_server.values() for t in items}
         for window in windows:
             key = window.skill.server_name
-            if not window.tools or key not in by_server or not self.runtime_skills_policy(key):
+            if not window.primitives or key not in by_server or not self.runtime_skills_policy(key):
                 continue
-            for definition in window.tools:
+            for definition in window.primitives.tools:
                 alias = create_namespaced_name(self.server_display_name(key), definition.name)
                 entry = NamespacedTool(tool=definition, server_name=key, namespaced_tool_name=alias)
                 if alias in seen:
@@ -3377,8 +3377,8 @@ class MCPAggregator(ContextDependent):
                 (
                     tool
                     for window in self._mcp_skills.active_mcp_skills()
-                    if window.skill.server_name == server_name
-                    for tool in window.tools
+                    if window.skill.server_name == server_name and window.primitives
+                    for tool in window.primitives.tools
                     if tool.name == local_tool_name
                 ),
                 None,
@@ -3515,9 +3515,9 @@ class MCPAggregator(ContextDependent):
                             prepared_tags=prepared,
                         )
                     if scoped_definition is not None:
-                        from mcp_skills_v2 import validate_output
+                        from fast_agent.mcp.skills_extension import load_skills_v2
 
-                        validate_output(scoped_definition, result)
+                        load_skills_v2().validate_output(scoped_definition, result)
                 except MCPError as exc:
                     if exc.code != DEFINITION_TAG_MISMATCH:
                         raise

@@ -114,9 +114,6 @@ class _FakeServer:
 
 
 class _FakeAggregator:
-    def _server_config(self, server_name: str) -> None:
-        return None
-
     def __init__(self, servers: dict[str, _FakeServer]) -> None:
         self._servers = servers
         self.server_names = list(servers.keys())
@@ -877,3 +874,39 @@ async def test_unreachable_server_is_not_reported_as_lacking_skills() -> None:
 
     with pytest.raises(McpSkillError, match="is unavailable"):
         await aggregator.mcp_skills.list_skills("srv")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("changed", [False, True])
+async def test_refresh_during_v2_read_rechecks_resource_definitions(
+    monkeypatch: pytest.MonkeyPatch, changed: bool
+) -> None:
+    from fast_agent.config import MCPServerSettings
+
+    body = "---\nname: shipping\ndescription: shipping description\n---\n# Shipping\n"
+    entry, _ = _entry("shipping", body)
+    server = _FakeServer(resources={entry.uri: (body, "text/markdown")})
+    agg = _FakeAggregator({"shop": server})
+    caps = server.capabilities()
+    caps.extensions = {"io.modelcontextprotocol/skills": {"revision": "2"}}
+    monkeypatch.setattr(agg, "cached_capabilities", lambda _: caps)
+    runtime = McpSkillRuntimeManager(agg, server_config=lambda _: MCPServerSettings(skills_v2=True))
+    reads = 0
+
+    async def fetch(uri: str, server_name: str) -> GetSkillResult:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            runtime.on_registry_refreshed(server_name)
+        name = "changed" if changed and reads > 1 else "policy"
+        return GetSkillResult(skill=entry, resources=[Resource(uri="shop://policy", name=name)])
+
+    monkeypatch.setattr(agg, "get_skill", fetch)
+    if changed:
+        with pytest.raises(McpSkillError, match="changed during verification"):
+            await runtime.read_skill_or_file("shop", uri=entry.uri)
+        assert not runtime.active_mcp_skills()
+    else:
+        await runtime.read_skill_or_file("shop", uri=entry.uri)
+        assert runtime.active_mcp_skills()
+    assert reads == 2

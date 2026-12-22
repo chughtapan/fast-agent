@@ -1,30 +1,62 @@
-# Skills revision 2 in fast-agent
+# Discover tools and resources through MCP skills
 
-This branch uses the local editable package at `../progressive-disclosure-wg/sdk/python`. Keep both checkouts side by side and run `uv sync --locked --python 3.13`. The default remains the existing Skills client. For one revision 2 server, set the following in fast-agent configuration, replacing the command with the server's own executable.
+When fast-agent reads a skill, it can add the skill's tools, resources and
+resource templates to the current conversation. For example, reading Bookshop's
+shipping skill makes the order lookup and delivery date available. The refund
+tool appears only after the agent reads the refunds skill.
+
+This is an opt-in experiment with
+[modelcontextprotocol/progressive-disclosure-wg#26](https://github.com/modelcontextprotocol/progressive-disclosure-wg/pull/26).
+The `skills-v2` extra installs the Python extension from
+[commit `5b235ea`](https://github.com/modelcontextprotocol/progressive-disclosure-wg/tree/5b235ea8a2b659dbed58623c0ad90d8060e442f9/sdk/python).
+The default install uses the existing Skills client.
+
+## Try Bookshop
+
+From the root of this branch, use uv and Git to run the
+[Bookshop server](../../examples/mcp/skills-v2/bookshop.py) and fast-agent
+together. The test starts the server over stdio and needs no model or API key.
+
+```sh
+uv sync --locked --extra skills-v2 --python 3.13
+uv run --locked --extra skills-v2 pytest -q tests/integration/mcp_2026/test_sdk_skills.py -k v2_disclosure
+```
+
+With a model configured, try the same server interactively.
+
+```sh
+uv run --locked --extra skills-v2 fast-agent go --config-path examples/mcp/skills-v2/fastagent.config.yaml --servers shop
+```
+
+Ask “Use the shipping skill to find out when order 123 arrives.” The example
+server returns Friday.
+
+## Enable revision 2 for a server
+
+Set `skills_v2: true` on the server in `fastagent.config.yaml`. Keep MCP
+skills enabled. The [example configuration](../../examples/mcp/skills-v2/fastagent.config.yaml)
+uses the following settings.
 
 ```yaml
 mcp:
   servers:
     shop:
-      command: bookshop-server
-      transport: stdio
+      command: python
+      args: [examples/mcp/skills-v2/bookshop.py]
       protocol_mode: modern
       skills_v2: true
 ```
 
-The server and client must both advertise revision `"2"` of `io.modelcontextprotocol/skills`. The opt-in applies to the whole extension. Keep runtime Skills enabled. Use a separate aggregator per conversation for this prototype.
+Listing skills or fetching a manifest leaves the catalog alone. After
+`read_mcp_skill` verifies `SKILL.md`, fast-agent exposes the definitions
+returned by `skills/get`. Direct and programmatic calls share the same tools.
+Reading both skills adds the shared lookup only once. Resetting the conversation
+clears these definitions.
 
-1. The ordinary catalog holds top-level tools. Skill summaries are shown through the existing Skills notice.
-2. A first `read_mcp_skill` for a skill URI loads `skills/get` and verifies the Markdown against the manifest. Listing, retrieving a manifest alone, a companion read and a failed verification cannot open a tool window.
-3. The next direct or programmatic tool catalog includes the verified window's definitions with their server namespace. Shared definitions are deduplicated. Conflicts fail closed. The host still applies its normal visibility filters and permission checks.
-4. Invocation uses the original local name in `tools/call`. The SDK may log an unknown schema warning. The aggregator checks structured output against the skill schema. Reset, detachment and stale notifications invalidate the tool window.
+## Limits
 
-Disk definition caching is disabled for these servers. Bearer-scoped requests do not receive this in-memory overlay. This prototype assumes a trusted single-principal connection and static tool definitions. Skill digests cover resource bytes. Tool definitions still depend on the server. A server must enforce authorization even when a client calls a known name directly.
-
-## Verify
-
-```sh
-uv run --frozen pytest -q tests/integration/mcp_2026/test_sdk_skills.py tests/unit/fast_agent/skills/test_mcp_runtime_verification.py tests/unit/fast_agent/tools/test_mcp_skills_tool_ptc_and_direct.py
-```
-
-The sibling WAGS checkout includes the runnable AppWorld server, smoke test, and paired direct and programmatic comparisons in `disclosure/`.
+Use a trusted server and a separate aggregator per conversation. File digests
+cover the skill files. The server supplies the primitive definitions separately
+and must authorize calls and reads. Requests with a bearer token do not use the
+conversation's additional definitions. Disk caching of definitions is disabled
+for servers configured with `skills_v2`.

@@ -53,6 +53,8 @@ from fast_agent.mcp.skills_extension import (
     GetSkillResult,
     ListSkillsResult,
     ReadResourceDirectoryResult,
+    load_skills_v2,
+    server_supports_skills_v2,
 )
 from fast_agent.mcp.tasks_extension import (
     CANCEL_TASK_RESULT_ADAPTER,
@@ -244,12 +246,9 @@ class MCPClientConnection:
         from mcp.extensions.skills.client import SkillsClientExtension
 
         self.skills_v2 = skills_v2
-        if skills_v2:
-            from mcp_skills_v2 import SkillsV2ClientExtension
-
-            skills = SkillsV2ClientExtension()
-        else:
-            skills = SkillsClientExtension()
+        skills = (
+            load_skills_v2().SkillsV2ClientExtension() if skills_v2 else SkillsClientExtension()
+        )
 
         # Identify this negotiated client, not the underlying HTTP socket.
         self.connection_token = object()
@@ -505,13 +504,16 @@ class MCPClientConnection:
         result = await self._request(self.client.request(method, method.params_type(uri=uri)))
         if result.skill.uri != uri:
             raise ValueError(f"skills/get returned {result.skill.uri!r}, not requested URI {uri!r}")
-        if result.tools:
-            from mcp_skills_v2 import supports_v2
-
-            if not self.skills_v2 or not supports_v2(self.server_capabilities):
-                raise ValueError("Received tool definitions without Skills revision 2")
-            if len({tool.name for tool in result.tools}) != len(result.tools):
-                raise ValueError("Duplicate tool names in skills/get")
+        if result.tools or result.resources or result.resource_templates:
+            if not self.skills_v2 or not server_supports_skills_v2(self.server_capabilities):
+                raise ValueError("Received primitive definitions without Skills revision 2")
+            for kind, keys in (
+                ("tool names", [tool.name for tool in result.tools or ()]),
+                ("resource URIs", [resource.uri for resource in result.resources or ()]),
+                ("resource templates", [t.uri_template for t in result.resource_templates or ()]),
+            ):
+                if len(set(keys)) != len(keys):
+                    raise ValueError(f"Duplicate {kind} in skills/get")
         return result
 
     async def read_directory(

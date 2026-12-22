@@ -9,18 +9,36 @@ SDK model alone also accepts booleans and numeric strings).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Any, Literal
+from importlib import import_module
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp_types import (
     CacheableResult,
     PaginatedResult,
     Resource,
+    ResourceTemplate,
     ServerCapabilities,
     Tool,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
+if TYPE_CHECKING:
+    from types import ModuleType
+
 SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
+
+
+def load_skills_v2() -> ModuleType:
+    """Load the optional prototype only for servers configured to use it."""
+    try:
+        return import_module("mcp_skills_v2")
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp_skills_v2":
+            raise
+        raise RuntimeError(
+            "skills_v2 requires the skills-v2 extra. Run 'uv sync --extra skills-v2' "
+            "and use 'uv run --extra skills-v2' or disable skills_v2 for this server."
+        ) from exc
 
 
 def _extension_settings(capabilities: ServerCapabilities | None) -> Mapping[str, Any] | None:
@@ -33,6 +51,11 @@ def _extension_settings(capabilities: ServerCapabilities | None) -> Mapping[str,
 def server_supports_mcp_skills(capabilities: ServerCapabilities | None) -> bool:
     """Whether the server declared the SEP-2640 MCP Skills extension."""
     return _extension_settings(capabilities) is not None
+
+
+def server_supports_skills_v2(capabilities: ServerCapabilities | None) -> bool:
+    settings = _extension_settings(capabilities)
+    return settings is not None and settings.get("revision") == "2"
 
 
 def server_supports_directory_read(capabilities: ServerCapabilities | None) -> bool:
@@ -85,6 +108,10 @@ class GetSkillResult(CacheableResult):
     """The response to ``skills/get``."""
 
     tools: list[Tool] | None = None
+    resources: list[Resource] | None = None
+    resource_templates: list[ResourceTemplate] | None = Field(
+        default=None, alias="resourceTemplates"
+    )
     skill: SkillEntry = Field(alias="skill")
     result_type: Literal["complete"] = Field(default="complete", alias="resultType")
 
