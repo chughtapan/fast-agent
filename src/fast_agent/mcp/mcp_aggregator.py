@@ -3,7 +3,7 @@ import hashlib
 import sys
 import time
 from asyncio import Lock
-from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -162,7 +162,7 @@ from fast_agent.skills.mcp_registry import (
     scan_mcp_skill_registry,
     server_supports_mcp_skills,
 )
-from fast_agent.skills.mcp_runtime import McpSkillRuntimeManager
+from fast_agent.skills.mcp_runtime import McpSkillRuntimeManager, SkillPrimitives
 from fast_agent.tools.tool_sources import FAST_AGENT_TOOL_SOURCE_META
 from fast_agent.ui.startup_screen import startup_screen_pending
 from fast_agent.ui.tool_call_ids import format_tool_call_id
@@ -1351,31 +1351,35 @@ class MCPAggregator(ContextDependent):
             and view.principal == principal
         }
 
+    def active_skill_primitives(self) -> Iterator[tuple[str, SkillPrimitives]]:
+        if request_bearer_token.get():
+            return
+        for active in self._mcp_skills.active_mcp_skills():
+            server = active.skill.server_name
+            if active.primitives and self.runtime_skills_policy(server):
+                yield server, active.primitives
+
     def _catalog_maps(self) -> tuple[dict[str, NamespacedTool], dict[str, list[NamespacedTool]]]:
         scoped = self._scoped_tools()
-        windows = self._mcp_skills.active_mcp_skills() if not request_bearer_token.get() else ()
+        windows = tuple(self.active_skill_primitives())
         if not scoped and not windows:
             return self._namespaced_tool_map, self._server_to_tool_map
         by_server = {k: list(v) for k, v in self._server_to_tool_map.items()}
         by_server.update({name: view.tools for name, view in scoped.items()})
-        seen = {t.namespaced_tool_name: t for items in by_server.values() for t in items}
-        for window in windows:
-            key = window.skill.server_name
-            if not window.primitives or key not in by_server or not self.runtime_skills_policy(key):
+        by_name = {t.namespaced_tool_name: t for items in by_server.values() for t in items}
+        for key, primitives in windows:
+            if key not in by_server:
                 continue
-            for definition in window.primitives.tools:
+            for definition in primitives.tools:
                 alias = create_namespaced_name(self.server_display_name(key), definition.name)
                 entry = NamespacedTool(tool=definition, server_name=key, namespaced_tool_name=alias)
-                if alias in seen:
-                    if seen[alias] != entry:
+                if alias in by_name:
+                    if by_name[alias] != entry:
                         raise ValueError(f"Conflicting skill tool: {alias}")
                     continue
-                seen[alias] = entry
+                by_name[alias] = entry
                 by_server[key].append(entry)
-        return (
-            {t.namespaced_tool_name: t for tools in by_server.values() for t in tools},
-            by_server,
-        )
+        return by_name, by_server
 
     def _commit_server_tools_locked(
         self,
@@ -3372,19 +3376,15 @@ class MCPAggregator(ContextDependent):
 
         display_server_name = self.server_display_name(server_name)
         namespaced_tool_name = create_namespaced_name(display_server_name, local_tool_name)
-        scoped_definition = (
-            next(
-                (
-                    tool
-                    for window in self._mcp_skills.active_mcp_skills()
-                    if window.skill.server_name == server_name and window.primitives
-                    for tool in window.primitives.tools
-                    if tool.name == local_tool_name
-                ),
-                None,
-            )
-            if not request_bearer_token.get()
-            else None
+        scoped_definition = next(
+            (
+                tool
+                for key, primitives in self.active_skill_primitives()
+                if key == server_name
+                for tool in primitives.tools
+                if tool.name == local_tool_name
+            ),
+            None,
         )
         active_tool_handler = request_tool_handler or self._tool_handler
 

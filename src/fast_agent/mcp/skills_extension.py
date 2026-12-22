@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from importlib.util import find_spec
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from mcp_types import (
     CacheableResult,
@@ -22,7 +22,14 @@ from mcp_types import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
+if TYPE_CHECKING:
+    from fast_agent.config import MCPServerSettings, Settings
+
 SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
+
+
+def skills_enabled(config: MCPServerSettings, settings: Settings | None) -> bool:
+    return config.skills is not False and (settings is None or settings.skills.mcp.enabled)
 
 
 def skills_v2_available() -> bool:

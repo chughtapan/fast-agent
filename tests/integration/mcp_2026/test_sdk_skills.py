@@ -3,6 +3,7 @@
 import sys
 from pathlib import Path
 from typing import Literal
+from unittest.mock import AsyncMock
 
 import frontmatter
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from fast_agent.config import MCPServerSettings, MCPSettings, Settings
 from fast_agent.context import Context
 from fast_agent.mcp.mcp_aggregator import MCPAggregator
+from fast_agent.mcp.tool_permission_handler import ToolPermissionResult
 from fast_agent.mcp_server_registry import ServerRegistry
 from fast_agent.skills.mcp_registry import install_mcp_registry_skill
 
@@ -54,14 +56,8 @@ async def test_sdk_skills(tmp_path: Path, mode: Literal["legacy", "modern"]) -> 
         assert (installed / "references/field notes.txt").read_text() == "Notes here."
 
 
-@pytest.mark.integration
-@pytest.mark.asyncio
-async def test_v2_disclosure(monkeypatch: pytest.MonkeyPatch) -> None:
+def bookshop_context(*, enabled: bool = True) -> Context:
     pytest.importorskip("mcp_skills_v2")
-    from mcp_types import ReadResourceResult, TextResourceContents
-
-    from fast_agent.skills.mcp_runtime import McpSkillError
-
     script = Path(__file__).resolve().parents[3] / "examples/mcp/skills-v2/bookshop.py"
     server = MCPServerSettings(
         name="shop",
@@ -70,9 +66,73 @@ async def test_v2_disclosure(monkeypatch: pytest.MonkeyPatch) -> None:
         args=[str(script)],
     )
     config = Settings(mcp=MCPSettings(servers={"shop": server}))
-    context = Context(config=config, server_registry=ServerRegistry(config=config))
+    config.skills.mcp.enabled = enabled
+    return Context(config=config, server_registry=ServerRegistry(config=config))
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_disabled_skills_keep_full_catalog() -> None:
     async with MCPAggregator(
-        server_names=["shop"], connection_persistence=True, context=context
+        server_names=["shop"], connection_persistence=True, context=bookshop_context(enabled=False)
+    ) as agg:
+        assert {t.name for t in (await agg.list_tools()).tools} == {
+            "shop__store_hours",
+            "shop__lookup_order",
+            "shop__issue_refund",
+        }
+        assert "shop://policy" in (await agg.list_resources("shop"))["shop"]
+        assert (await agg.list_resource_templates("shop"))["shop"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["SKILL.md", "skill://shipping/SKILL.md"])
+async def test_explicit_manifest_loads_definitions(path: str) -> None:
+    async with MCPAggregator(
+        server_names=["shop"], connection_persistence=True, context=bookshop_context()
+    ) as agg:
+        await agg.list_mcp_skill_registries()
+        await agg.mcp_skills.read_skill_or_file("shop", uri="skill://shipping/SKILL.md", path=path)
+        assert {t.name for t in (await agg.list_tools()).tools} == {
+            "shop__store_hours",
+            "shop__lookup_order",
+        }
+        assert "shop://policy" in (await agg.list_resources("shop"))["shop"]
+        assert (await agg.list_resource_templates("shop"))["shop"]
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_skill_invalidated_during_approval(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with MCPAggregator(
+        server_names=["shop"], connection_persistence=True, context=bookshop_context()
+    ) as agg:
+        await agg.list_mcp_skill_registries()
+        await agg.mcp_skills.read_skill_or_file("shop", uri="skill://shipping/SKILL.md")
+
+        async def approve(**kwargs: object) -> ToolPermissionResult:
+            agg.mcp_skills.mark_stale("shop")
+            return ToolPermissionResult.allow()
+
+        monkeypatch.setattr(agg._permission_handler, "check_permission", approve)
+        execute = AsyncMock(wraps=agg._execute_on_server)
+        monkeypatch.setattr(agg, "_execute_on_server", execute)
+        result = await agg.call_tool("shop__lookup_order", {"order_id": "123"})
+        assert result.is_error
+        assert "changed during approval" in getattr(result.content[0], "text", "")
+        execute.assert_not_awaited()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_v2_disclosure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from mcp_types import ReadResourceResult, TextResourceContents
+
+    from fast_agent.skills.mcp_runtime import McpSkillError
+
+    async with MCPAggregator(
+        server_names=["shop"], connection_persistence=True, context=bookshop_context()
     ) as agg:
 
         async def tools() -> list[str]:

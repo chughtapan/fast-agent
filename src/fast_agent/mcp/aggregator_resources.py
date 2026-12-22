@@ -18,7 +18,6 @@ from pydantic import AnyUrl
 from fast_agent.core.logging.logger import get_logger
 from fast_agent.core.logging.progress_payloads import build_progress_payload
 from fast_agent.event_progress import ProgressAction
-from fast_agent.mcp.auth.context import request_bearer_token
 from fast_agent.mcp.skills_extension import (
     GetSkillResult,
     ListSkillsResult,
@@ -405,22 +404,16 @@ def _with_skill_resources[T: (Resource, ResourceTemplate)](
     listed: list[T],
     select: "Callable[[SkillPrimitives], tuple[T, ...]]",
 ) -> list[T]:
-    active_skills = aggregator.mcp_skills.active_mcp_skills()
-    if (
-        not active_skills
-        or request_bearer_token.get()
-        or not aggregator.runtime_skills_policy(server)
-    ):
+    definitions = [p for key, p in aggregator.active_skill_primitives() if key == server]
+    if not definitions:
         return listed
 
     def key(item: Resource | ResourceTemplate) -> str:
         return item.uri_template if isinstance(item, ResourceTemplate) else item.uri
 
     merged = {key(item): item for item in listed}
-    for active in active_skills:
-        if active.skill.server_name != server or not active.primitives:
-            continue
-        for member in select(active.primitives):
+    for primitives in definitions:
+        for member in select(primitives):
             if merged.setdefault(key(member), member) != member:
                 raise ValueError(f"Conflicting skill resource: {key(member)}")
     return list(merged.values())

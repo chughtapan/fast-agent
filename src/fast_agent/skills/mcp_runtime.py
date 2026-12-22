@@ -856,20 +856,23 @@ class McpSkillRuntimeManager:
         active = self._active_skills.get((server_key, skill_uri))
         primitives = active.primitives if active else None
         epoch = self._attachment_epochs.get(server_key, 0)
-        if (
-            path is None
-            and offset == 0
+        load_primitives = (
+            offset == 0
             and server_supports_skills_v2(self._aggregator.cached_capabilities(server_key))
             and skills_v2_available()
-        ):
-            self._active_skills.pop((server_key, skill_uri), None)
-            skill, primitives = await self._fetch_with_primitives(server_key, skill_uri)
-        else:
+        )
+        skill = None
+        if path is not None or not load_primitives:
             skill = await self._resolve_skill_entry(
                 server_key,
                 skill_uri,
                 use_acting_pin=is_companion_request or offset > 0,
             )
+            if load_primitives and resolve_mcp_skill_target(skill, path)[0] == skill.uri:
+                skill = None
+        if skill is None:
+            self._active_skills.pop((server_key, skill_uri), None)
+            skill, primitives = await self._fetch_with_primitives(server_key, skill_uri)
         self._enforce_dynamic_policy(server_key, display_name=display_name, skill=skill)
 
         target_uri, relative_path, expected_resource = resolve_mcp_skill_target(skill, path)
@@ -899,7 +902,7 @@ class McpSkillRuntimeManager:
             # Only reuse verified bytes if a fresh manifest and all definitions agree.
             changed = "Skill changed during verification. Read the skill again."
             if (
-                path is not None
+                not is_skill_md
                 or offset
                 or skill.resources == "dynamic"
                 or not self._is_same_attachment(server_key, epoch)
