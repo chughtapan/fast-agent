@@ -861,18 +861,23 @@ class McpSkillRuntimeManager:
             and server_supports_skills_v2(self._aggregator.cached_capabilities(server_key))
             and skills_v2_available()
         )
-        skill = None
-        if path is not None or not load_primitives:
+        if load_primitives:
+            skill = (
+                self._cached_skill_entry(server_key, skill_uri, use_acting_pin=True)
+                if path is not None
+                else None
+            )
+            if skill is None or resolve_mcp_skill_target(skill, path)[0] == skill.uri:
+                self._active_skills.pop((server_key, skill_uri), None)
+                skill, primitives = await self._fetch_with_primitives(server_key, skill_uri)
+                if path is not None and resolve_mcp_skill_target(skill, path)[0] != skill.uri:
+                    primitives = None
+        else:
             skill = await self._resolve_skill_entry(
                 server_key,
                 skill_uri,
                 use_acting_pin=is_companion_request or offset > 0,
             )
-            if load_primitives and resolve_mcp_skill_target(skill, path)[0] == skill.uri:
-                skill = None
-        if skill is None:
-            self._active_skills.pop((server_key, skill_uri), None)
-            skill, primitives = await self._fetch_with_primitives(server_key, skill_uri)
         self._enforce_dynamic_policy(server_key, display_name=display_name, skill=skill)
 
         target_uri, relative_path, expected_resource = resolve_mcp_skill_target(skill, path)
@@ -1007,6 +1012,14 @@ class McpSkillRuntimeManager:
         *,
         use_acting_pin: bool,
     ) -> McpRegistrySkill:
+        cached = self._cached_skill_entry(server_key, skill_uri, use_acting_pin=use_acting_pin)
+        if cached is not None:
+            return cached
+        return await self._fetch_skill_via_get(server_key, skill_uri)
+
+    def _cached_skill_entry(
+        self, server_key: str, skill_uri: str, *, use_acting_pin: bool
+    ) -> McpRegistrySkill | None:
         now = time.monotonic()
         if use_acting_pin:
             active = self._active_skills.get((server_key, skill_uri))
@@ -1031,7 +1044,7 @@ class McpSkillRuntimeManager:
                 if skill.uri == skill_uri:
                     return skill
 
-        return await self._fetch_skill_via_get(server_key, skill_uri)
+        return None
 
     async def _fetch_skill_via_get(self, server_key: str, skill_uri: str) -> McpRegistrySkill:
         skill, _ = await self._fetch_with_primitives(server_key, skill_uri)

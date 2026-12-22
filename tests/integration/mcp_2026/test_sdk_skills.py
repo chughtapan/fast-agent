@@ -88,12 +88,20 @@ async def test_disabled_skills_keep_full_catalog() -> None:
 @pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["SKILL.md", "skill://shipping/SKILL.md"])
-async def test_explicit_manifest_loads_definitions(path: str) -> None:
+@pytest.mark.parametrize("stale", [False, True])
+async def test_explicit_manifest_loads_definitions(
+    path: str, stale: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async with MCPAggregator(
         server_names=["shop"], connection_persistence=True, context=bookshop_context()
     ) as agg:
         await agg.list_mcp_skill_registries()
+        if stale:
+            agg.mcp_skills.mark_stale("shop")
+        get_skill = AsyncMock(wraps=agg.get_skill)
+        monkeypatch.setattr(agg, "get_skill", get_skill)
         await agg.mcp_skills.read_skill_or_file("shop", uri="skill://shipping/SKILL.md", path=path)
+        get_skill.assert_awaited_once_with("skill://shipping/SKILL.md", "shop")
         assert {t.name for t in (await agg.list_tools()).tools} == {
             "shop__store_hours",
             "shop__lookup_order",
