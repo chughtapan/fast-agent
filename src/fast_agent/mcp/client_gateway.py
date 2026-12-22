@@ -279,7 +279,7 @@ def create_client_connection(
         read_timeout_seconds=config.read_timeout_seconds,
         cache=cache,
         protocol_mode=config.protocol_mode,
-        skills_v2=config.skills_v2 and config.skills is not False,
+        skills_enabled=config.skills is not False,
     )
 
 

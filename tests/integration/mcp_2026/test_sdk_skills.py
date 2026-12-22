@@ -68,8 +68,6 @@ async def test_v2_disclosure(monkeypatch: pytest.MonkeyPatch) -> None:
         transport="stdio",
         command=sys.executable,
         args=[str(script)],
-        protocol_mode="modern",
-        skills_v2=True,
     )
     config = Settings(mcp=MCPSettings(servers={"shop": server}))
     context = Context(config=config, server_registry=ServerRegistry(config=config))

@@ -137,19 +137,6 @@ programmatic tool calling (PTC) and direct (non-PTC) modes:
     `"static_only"`.
   - Per-agent (`AgentConfig.mcp_skills`): `true` (default) or `false`.
 
-### Discover tools and resources through a skill (experimental)
-
-Servers using the [Skills revision 2 prototype](https://github.com/modelcontextprotocol/progressive-disclosure-wg/pull/26)
-can return tool, resource and resource template definitions with a skill.
-After `read_mcp_skill` verifies the instructions, fast-agent adds those definitions
-to the conversation. The file digest covers the instructions. The server supplies
-the definitions separately.
-
-To try this from a source checkout, run `uv sync --locked --extra skills-v2`
-and set `skills_v2: true` under the relevant server in `fastagent.config.yaml`.
-Include `--extra skills-v2` when using `uv run`. Other servers continue to use
-the default Skills client.
-
 ## Local-copy installation (advanced / not recommended)
 
 Installing MCP skills to local disk with `/skills add` is retained as an

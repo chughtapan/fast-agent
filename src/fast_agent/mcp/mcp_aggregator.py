@@ -686,7 +686,7 @@ class MCPAggregator(ContextDependent):
 
         self._app_integration_configs: dict[str, AppServerConfig] = {}
         self._mcp_skill_registries: dict[str, McpSkillRegistry] = {}
-        self._mcp_skills = McpSkillRuntimeManager(self, server_config=self._server_config)
+        self._mcp_skills = McpSkillRuntimeManager(self)
         self._events: EventSubscriptionManager | None = None
         self._tasks: McpTaskManager | None = None
         self._configured_events_started = False
@@ -3515,9 +3515,9 @@ class MCPAggregator(ContextDependent):
                             prepared_tags=prepared,
                         )
                     if scoped_definition is not None:
-                        from fast_agent.mcp.skills_extension import load_skills_v2
+                        from importlib import import_module
 
-                        load_skills_v2().validate_output(scoped_definition, result)
+                        import_module("mcp_skills_v2").validate_output(scoped_definition, result)
                 except MCPError as exc:
                     if exc.code != DEFINITION_TAG_MISMATCH:
                         raise

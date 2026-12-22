@@ -3,5 +3,3 @@ mcp:
     shop:
       command: python
       args: [examples/mcp/skills-v2/bookshop.py]
-      protocol_mode: modern
-      skills_v2: true

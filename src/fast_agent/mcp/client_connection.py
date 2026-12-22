@@ -53,8 +53,8 @@ from fast_agent.mcp.skills_extension import (
     GetSkillResult,
     ListSkillsResult,
     ReadResourceDirectoryResult,
-    load_skills_v2,
     server_supports_skills_v2,
+    skills_v2_available,
 )
 from fast_agent.mcp.tasks_extension import (
     CANCEL_TASK_RESULT_ADAPTER,
@@ -239,16 +239,19 @@ class MCPClientConnection:
         *,
         read_timeout_seconds: float | None = None,
         cache: bool = True,
-        skills_v2: bool = False,
+        skills_enabled: bool = True,
         protocol_mode: Literal["auto", "modern", "legacy"] = "auto",
     ) -> None:
         # Loading the SDK's Skills models is unnecessary for an agent without connections.
         from mcp.extensions.skills.client import SkillsClientExtension
 
-        self.skills_v2 = skills_v2
-        skills = (
-            load_skills_v2().SkillsV2ClientExtension() if skills_v2 else SkillsClientExtension()
-        )
+        self.skills_v2 = skills_enabled and skills_v2_available()
+        if self.skills_v2:
+            from importlib import import_module
+
+            skills = import_module("mcp_skills_v2").SkillsV2ClientExtension()
+        else:
+            skills = SkillsClientExtension()
 
         # Identify this negotiated client, not the underlying HTTP socket.
         self.connection_token = object()

@@ -9,8 +9,8 @@ SDK model alone also accepts booleans and numeric strings).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from importlib import import_module
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from importlib.util import find_spec
+from typing import Annotated, Any, Literal
 
 from mcp_types import (
     CacheableResult,
@@ -22,23 +22,11 @@ from mcp_types import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
-if TYPE_CHECKING:
-    from types import ModuleType
-
 SKILLS_EXTENSION = "io.modelcontextprotocol/skills"
 
 
-def load_skills_v2() -> ModuleType:
-    """Load the optional prototype only for servers configured to use it."""
-    try:
-        return import_module("mcp_skills_v2")
-    except ModuleNotFoundError as exc:
-        if exc.name != "mcp_skills_v2":
-            raise
-        raise RuntimeError(
-            "skills_v2 requires the skills-v2 extra. Run 'uv sync --extra skills-v2' "
-            "and use 'uv run --extra skills-v2' or disable skills_v2 for this server."
-        ) from exc
+def skills_v2_available() -> bool:
+    return find_spec("mcp_skills_v2") is not None
 
 
 def _extension_settings(capabilities: ServerCapabilities | None) -> Mapping[str, Any] | None:

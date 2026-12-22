@@ -254,9 +254,6 @@ class MCPServerSettings(BaseModel):
     protocol_mode: Literal["auto", "modern", "legacy"] = "auto"
     """MCP protocol selection: negotiate automatically or force a protocol era."""
 
-    skills_v2: bool = False
-    """Use experimental Skills revision 2 for this server."""
-
     skills: bool | Literal["static_only"] = True
     """Whether runtime MCP skills from this server are exposed to agents (True, False, or 'static_only')."""
 

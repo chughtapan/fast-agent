@@ -881,7 +881,7 @@ async def test_unreachable_server_is_not_reported_as_lacking_skills() -> None:
 async def test_refresh_during_v2_read_rechecks_resource_definitions(
     monkeypatch: pytest.MonkeyPatch, changed: bool
 ) -> None:
-    from fast_agent.config import MCPServerSettings
+    monkeypatch.setattr("fast_agent.skills.mcp_runtime.skills_v2_available", lambda: True)
 
     body = "---\nname: shipping\ndescription: shipping description\n---\n# Shipping\n"
     entry, _ = _entry("shipping", body)
@@ -890,7 +890,7 @@ async def test_refresh_during_v2_read_rechecks_resource_definitions(
     caps = server.capabilities()
     caps.extensions = {"io.modelcontextprotocol/skills": {"revision": "2"}}
     monkeypatch.setattr(agg, "cached_capabilities", lambda _: caps)
-    runtime = McpSkillRuntimeManager(agg, server_config=lambda _: MCPServerSettings(skills_v2=True))
+    runtime = agg.mcp_skills
     reads = 0
 
     async def fetch(uri: str, server_name: str) -> GetSkillResult:

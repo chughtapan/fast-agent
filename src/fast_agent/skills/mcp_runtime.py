@@ -30,6 +30,7 @@ from fast_agent.mcp.skills_extension import (
     server_supports_directory_read,
     server_supports_mcp_skills,
     server_supports_skills_v2,
+    skills_v2_available,
 )
 from fast_agent.skills.mcp_registry import (
     MAX_LIST_PAGES,
@@ -48,12 +49,9 @@ from fast_agent.skills.mcp_registry import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from mcp.client import CacheMode
     from mcp_types import ReadResourceResult
 
-    from fast_agent.config import MCPServerSettings
     from fast_agent.mcp.skills_extension import (
         GetSkillResult,
         ReadResourceDirectoryResult,
@@ -455,14 +453,8 @@ def _verify_skill_md_bytes(skill: McpRegistrySkill, raw_bytes: bytes) -> str:
 class McpSkillRuntimeManager:
     """Manages runtime SEP-2640 skill discovery freshness, acting windows, and verified reads."""
 
-    def __init__(
-        self,
-        aggregator: McpSkillRuntimeAggregatorProtocol,
-        *,
-        server_config: Callable[[str], MCPServerSettings | None] | None = None,
-    ) -> None:
+    def __init__(self, aggregator: McpSkillRuntimeAggregatorProtocol) -> None:
         self._aggregator = aggregator
-        self._server_config = server_config
         self._entries_by_uri: dict[tuple[str, str], CachedSkillEntry] = {}
         self._active_skills: dict[tuple[str, str], ActiveMcpSkill] = {}
         self._verified_bytes: OrderedDict[tuple[str, str, str], VerifiedSkillResource] = (
@@ -868,9 +860,7 @@ class McpSkillRuntimeManager:
             path is None
             and offset == 0
             and server_supports_skills_v2(self._aggregator.cached_capabilities(server_key))
-            and self._server_config is not None
-            and (cfg := self._server_config(server_key))
-            and cfg.skills_v2
+            and skills_v2_available()
         ):
             self._active_skills.pop((server_key, skill_uri), None)
             skill, primitives = await self._fetch_with_primitives(server_key, skill_uri)

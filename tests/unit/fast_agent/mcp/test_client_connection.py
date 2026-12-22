@@ -2,6 +2,7 @@ import json
 import warnings
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
+from importlib.util import find_spec
 from typing import Literal, cast
 
 import anyio
@@ -48,6 +49,8 @@ from fast_agent.mcp.skills_extension import (
 )
 from fast_agent.mcp.tool_result_metadata import url_elicitation_required_payload
 from fast_agent.mcp.uri_security import is_file_uri
+
+EXPECTED_SKILLS_SETTINGS = {"revision": "2"} if find_spec("mcp_skills_v2") else {}
 
 
 class StatefulStreamableHTTPSimulator:
@@ -683,7 +686,7 @@ async def test_skills_extension_requests_and_parses_results(
             assert meta["io.modelcontextprotocol/protocolVersion"] == LATEST_PROTOCOL_VERSION
             assert isinstance(meta["io.modelcontextprotocol/clientInfo"], dict)
             capabilities = meta["io.modelcontextprotocol/clientCapabilities"]
-            assert capabilities["extensions"][SKILLS_EXTENSION] == {}
+            assert capabilities["extensions"][SKILLS_EXTENSION] == EXPECTED_SKILLS_SETTINGS
 
 
 class EventsResponseStreamableHTTPSimulator(StatefulStreamableHTTPSimulator):
@@ -852,12 +855,12 @@ async def test_events_extension_requests_and_parses_results(
             assert isinstance(meta, dict)
             capabilities = meta["io.modelcontextprotocol/clientCapabilities"]
             assert capabilities["extensions"][EVENTS_EXTENSION] == {}
-            assert capabilities["extensions"][SKILLS_EXTENSION] == {}
+            assert capabilities["extensions"][SKILLS_EXTENSION] == EXPECTED_SKILLS_SETTINGS
     else:
         assert simulator.initialize_capabilities is not None
         assert simulator.initialize_capabilities["extensions"] == {
             EVENTS_EXTENSION: {},
-            SKILLS_EXTENSION: {},
+            SKILLS_EXTENSION: EXPECTED_SKILLS_SETTINGS,
         }
 
 
@@ -1237,9 +1240,8 @@ async def test_wait_for_transport_closed_returns_when_server_output_ends() -> No
 def test_skills_v2_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
     import sys
 
-    monkeypatch.setitem(sys.modules, "mcp_skills_v2", None)
     transport = streamable_http_client("https://example.test/mcp")
     callbacks = MCPClientCallbackRuntime(server_name="test-server", server_config=None)
+    assert not MCPClientConnection(transport, callbacks, skills_enabled=False).skills_v2
+    monkeypatch.setitem(sys.modules, "mcp_skills_v2", None)
     assert not MCPClientConnection(transport, callbacks).skills_v2
-    with pytest.raises(RuntimeError, match="uv sync --extra skills-v2"):
-        MCPClientConnection(transport, callbacks, skills_v2=True)
