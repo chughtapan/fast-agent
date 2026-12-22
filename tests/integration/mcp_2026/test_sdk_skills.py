@@ -52,3 +52,60 @@ async def test_sdk_skills(tmp_path: Path, mode: Literal["legacy", "modern"]) -> 
         assert local["license"] == "yes"
         assert "allowed-tools" not in local.metadata
         assert (installed / "references/field notes.txt").read_text() == "Notes here."
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_v2_disclosure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    script = tmp_path / "server.py"
+    script.write_text("""
+from mcp.server import MCPServer
+from mcp_skills_v2 import Skill, Skills
+
+sample = Skill("sample", "Read an example", "Call example.")
+
+@sample.tool()
+def example() -> str:
+    return "ok"
+
+if __name__ == "__main__":
+    MCPServer("sample", extensions=[Skills(sample)]).run(transport="stdio")
+""")
+    server = MCPServerSettings(
+        name="skills",
+        transport="stdio",
+        command=sys.executable,
+        args=[str(script)],
+        protocol_mode="modern",
+        skills_v2=True,
+    )
+    config = Settings(mcp=MCPSettings(servers={"skills": server}))
+    context = Context(config=config, server_registry=ServerRegistry(config=config))
+    async with MCPAggregator(
+        server_names=["skills"], connection_persistence=True, context=context
+    ) as agg:
+        [registry] = await agg.list_mcp_skill_registries()
+        [skill] = registry.skills
+        assert not (await agg.list_tools()).tools
+        await agg.get_skill(skill.uri, "skills")
+        assert not (await agg.list_tools()).tools
+        await agg.mcp_skills.read_skill_or_file("skills", uri=skill.uri)
+        assert [t.name for t in (await agg.list_tools()).tools] == ["skills__example"]
+        assert not (await agg.call_tool("skills__example", {})).is_error
+        agg.mcp_skills.mark_stale("skills")
+        assert not (await agg.list_tools()).tools
+
+        from mcp_types import ReadResourceResult, TextResourceContents
+
+        from fast_agent.skills.mcp_runtime import McpSkillError
+
+        async def tampered(*args: object, **kwargs: object) -> ReadResourceResult:
+            return ReadResourceResult(
+                contents=[TextResourceContents(uri=skill.uri, text="altered")]
+            )
+
+        agg.mcp_skills.clear_all()
+        monkeypatch.setattr(agg, "get_resource", tampered)
+        with pytest.raises(McpSkillError):
+            await agg.mcp_skills.read_skill_or_file("skills", uri=skill.uri)
+        assert not (await agg.list_tools()).tools

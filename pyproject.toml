@@ -14,6 +14,7 @@ classifiers = [
 ]
 requires-python = ">=3.12,<3.16"
 dependencies = [
+    "mcp-skills-v2",
     "fastmcp-slim[server]==4.2.7",
     "mcp[skills]==2.4.0",
     "mcp-types==2.4.0",
@@ -215,6 +216,7 @@ members = [
 ]
 
 [tool.uv.sources]
+mcp-skills-v2 = { path = "../progressive-disclosure-wg/sdk/python", editable = true }
 fast-agent-mcp = { workspace = true }
 fast-agent-acp = { workspace = true }
 hf-inference-acp = { workspace = true }

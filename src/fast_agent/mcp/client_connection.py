@@ -237,10 +237,19 @@ class MCPClientConnection:
         *,
         read_timeout_seconds: float | None = None,
         cache: bool = True,
+        skills_v2: bool = False,
         protocol_mode: Literal["auto", "modern", "legacy"] = "auto",
     ) -> None:
         # Loading the SDK's Skills models is unnecessary for an agent without connections.
         from mcp.extensions.skills.client import SkillsClientExtension
+
+        self.skills_v2 = skills_v2
+        if skills_v2:
+            from mcp_skills_v2 import SkillsV2ClientExtension
+
+            skills = SkillsV2ClientExtension()
+        else:
+            skills = SkillsClientExtension()
 
         # Identify this negotiated client, not the underlying HTTP socket.
         self.connection_token = object()
@@ -273,7 +282,7 @@ class MCPClientConnection:
             message_handler=callbacks.message_handler,
             client_info=callbacks.client_info,
             cache=CacheConfig() if cache else None,
-            extensions=[self._event_streams, self._tasks_extension, SkillsClientExtension()],
+            extensions=[self._event_streams, self._tasks_extension, skills],
             middleware=[NotificationFilter(route_notification)],
         )
 
@@ -496,6 +505,13 @@ class MCPClientConnection:
         result = await self._request(self.client.request(method, method.params_type(uri=uri)))
         if result.skill.uri != uri:
             raise ValueError(f"skills/get returned {result.skill.uri!r}, not requested URI {uri!r}")
+        if result.tools:
+            from mcp_skills_v2 import supports_v2
+
+            if not self.skills_v2 or not supports_v2(self.server_capabilities):
+                raise ValueError("Received tool definitions without Skills revision 2")
+            if len({tool.name for tool in result.tools}) != len(result.tools):
+                raise ValueError("Duplicate tool names in skills/get")
         return result
 
     async def read_directory(

@@ -16,6 +16,7 @@ from mcp_types import (
     PaginatedResult,
     Resource,
     ServerCapabilities,
+    Tool,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -83,6 +84,7 @@ class ListSkillsResult(PaginatedResult, CacheableResult):
 class GetSkillResult(CacheableResult):
     """The response to ``skills/get``."""
 
+    tools: list[Tool] | None = None
     skill: SkillEntry = Field(alias="skill")
     result_type: Literal["complete"] = Field(default="complete", alias="resultType")
 

@@ -114,6 +114,9 @@ class _FakeServer:
 
 
 class _FakeAggregator:
+    def _server_config(self, server_name: str) -> None:
+        return None
+
     def __init__(self, servers: dict[str, _FakeServer]) -> None:
         self._servers = servers
         self.server_names = list(servers.keys())

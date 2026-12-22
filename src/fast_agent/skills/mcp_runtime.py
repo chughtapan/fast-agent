@@ -14,7 +14,7 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final, Literal, Protocol
 from urllib.parse import quote, unquote, urlsplit
 
-from mcp_types import BlobResourceContents, ServerCapabilities, TextResourceContents
+from mcp_types import BlobResourceContents, ServerCapabilities, TextResourceContents, Tool
 
 from fast_agent.core.logging.logger import get_logger
 from fast_agent.mcp.skills_extension import (
@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from mcp.client import CacheMode
     from mcp_types import ReadResourceResult
 
+    from fast_agent.config import MCPServerSettings
     from fast_agent.mcp.skills_extension import (
         GetSkillResult,
         ReadResourceDirectoryResult,
@@ -99,6 +100,8 @@ class McpSkillRuntimeAggregatorProtocol(Protocol):
 
     def server_display_name(self, server_name: str) -> str: ...
 
+    def _server_config(self, server_name: str) -> MCPServerSettings | None: ...
+
     def cached_capabilities(self, server_name: str) -> ServerCapabilities | None: ...
 
     async def get_capabilities(self, server_name: str) -> ServerCapabilities | None: ...
@@ -146,6 +149,7 @@ class ActiveMcpSkill:
     skill: McpRegistrySkill
     activated_at: float
     approved_revision: str | None
+    tools: tuple[Tool, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -513,6 +517,9 @@ class McpSkillRuntimeManager:
         server_key = self._aggregator._resolve_server_key(server_name)
         if self._is_skills_capable_key(server_key):
             self._invalidate(server_key)
+            for key, active in list(self._active_skills.items()):
+                if key[0] == server_key and active.tools:
+                    del self._active_skills[key]
             self._stale_servers.add(server_key)
 
     def on_registry_refreshed(self, server_name: str) -> None:
@@ -831,11 +838,26 @@ class McpSkillRuntimeManager:
         server_key = await self._resolve_skills_server(server)
         display_name = self._aggregator.server_display_name(server_key)
         is_companion_request = path is not None
-        skill = await self._resolve_skill_entry(
-            server_key,
-            skill_uri,
-            use_acting_pin=is_companion_request or offset > 0,
-        )
+        from mcp_skills_v2 import supports_v2
+
+        read_generation = self._generation(server_key)
+        active = self._active_skills.get((server_key, skill_uri))
+        tools = active.tools if active else ()
+        if (
+            path is None
+            and offset == 0
+            and supports_v2(self._aggregator.cached_capabilities(server_key))
+            and (cfg := self._aggregator._server_config(server_key))
+            and cfg.skills_v2
+        ):
+            self._active_skills.pop((server_key, skill_uri), None)
+            skill, tools = await self._fetch_with_tools(server_key, skill_uri)
+        else:
+            skill = await self._resolve_skill_entry(
+                server_key,
+                skill_uri,
+                use_acting_pin=is_companion_request or offset > 0,
+            )
         self._enforce_dynamic_policy(server_key, display_name=display_name, skill=skill)
 
         target_uri, relative_path, expected_resource = resolve_mcp_skill_target(skill, path)
@@ -860,11 +882,14 @@ class McpSkillRuntimeManager:
             is_skill_md=is_skill_md,
         )
 
+        if tools and read_generation != self._generation(server_key):
+            raise McpSkillError("Skill changed during verification. Read the skill again.")
         if is_skill_md:
             self._active_skills[(server_key, skill.uri)] = ActiveMcpSkill(
                 skill=skill,
                 activated_at=time.monotonic(),
                 approved_revision=skill.revision,
+                tools=tools,
             )
             if verified_text is not None:
                 self._cached_skill_md[(server_key, skill.uri)] = verified_text
@@ -980,6 +1005,12 @@ class McpSkillRuntimeManager:
         return await self._fetch_skill_via_get(server_key, skill_uri)
 
     async def _fetch_skill_via_get(self, server_key: str, skill_uri: str) -> McpRegistrySkill:
+        skill, _ = await self._fetch_with_tools(server_key, skill_uri)
+        return skill
+
+    async def _fetch_with_tools(
+        self, server_key: str, skill_uri: str
+    ) -> tuple[McpRegistrySkill, tuple[Tool, ...]]:
         generation = self._generation(server_key)
         try:
             result = await self._aggregator.get_skill(skill_uri, server_key)
@@ -1012,7 +1043,7 @@ class McpSkillRuntimeManager:
                 ttl_ms=explicit_ttl_ms(result),
                 cache_scope=result_cache_scope(result),
             )
-        return skill
+        return skill, tuple(result.tools or ())
 
     async def _handle_unlisted_static_path(
         self,

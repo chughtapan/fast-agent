@@ -116,7 +116,7 @@ def is_cache_eligible(
     settings: Settings | None = None,
 ) -> bool:
     """Return True when a server configuration is eligible for persistent definition caching."""
-    if config.management == "provider":
+    if config.management == "provider" or config.skills_v2:
         return False
     if not config.definition_cache:
         return False

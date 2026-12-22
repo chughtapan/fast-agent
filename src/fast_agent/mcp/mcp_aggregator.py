@@ -1353,10 +1353,25 @@ class MCPAggregator(ContextDependent):
 
     def _catalog_maps(self) -> tuple[dict[str, NamespacedTool], dict[str, list[NamespacedTool]]]:
         scoped = self._scoped_tools()
-        if not scoped:
+        windows = self._mcp_skills.active_mcp_skills() if not request_bearer_token.get() else ()
+        if not scoped and not windows:
             return self._namespaced_tool_map, self._server_to_tool_map
-        by_server = self._server_to_tool_map.copy()
+        by_server = {k: list(v) for k, v in self._server_to_tool_map.items()}
         by_server.update({name: view.tools for name, view in scoped.items()})
+        seen = {t.namespaced_tool_name: t for items in by_server.values() for t in items}
+        for window in windows:
+            key = window.skill.server_name
+            if not window.tools or key not in by_server or not self.runtime_skills_policy(key):
+                continue
+            for definition in window.tools:
+                alias = create_namespaced_name(self.server_display_name(key), definition.name)
+                entry = NamespacedTool(tool=definition, server_name=key, namespaced_tool_name=alias)
+                if alias in seen:
+                    if seen[alias] != entry:
+                        raise ValueError(f"Conflicting skill tool: {alias}")
+                    continue
+                seen[alias] = entry
+                by_server[key].append(entry)
         return (
             {t.namespaced_tool_name: t for tools in by_server.values() for t in tools},
             by_server,
@@ -3357,6 +3372,20 @@ class MCPAggregator(ContextDependent):
 
         display_server_name = self.server_display_name(server_name)
         namespaced_tool_name = create_namespaced_name(display_server_name, local_tool_name)
+        scoped_definition = (
+            next(
+                (
+                    tool
+                    for window in self._mcp_skills.active_mcp_skills()
+                    if window.skill.server_name == server_name
+                    for tool in window.tools
+                    if tool.name == local_tool_name
+                ),
+                None,
+            )
+            if not request_bearer_token.get()
+            else None
+        )
         active_tool_handler = request_tool_handler or self._tool_handler
 
         # Never infer a pin from the live cache. Host calls still need the
@@ -3405,6 +3434,23 @@ class MCPAggregator(ContextDependent):
                 is_error=True,
                 content=[TextContent(type="text", text=mismatch_after_permission)],
             )
+
+        if scoped_definition is not None:
+            current = self.tool_catalog().namespaced_tool(namespaced_tool_name)
+            if (
+                current is None
+                or current.tool != scoped_definition
+                or current.server_name != server_name
+            ):
+                return CallToolResult(
+                    is_error=True,
+                    content=[
+                        TextContent(
+                            type="text",
+                            text="Skill tools changed during approval. Read the skill again.",
+                        )
+                    ],
+                )
 
         tool_call_id = await self._start_tool_execution(
             active_tool_handler,
@@ -3468,6 +3514,10 @@ class MCPAggregator(ContextDependent):
                             progress_callback=progress_callback,
                             prepared_tags=prepared,
                         )
+                    if scoped_definition is not None:
+                        from mcp_skills_v2 import validate_output
+
+                        validate_output(scoped_definition, result)
                 except MCPError as exc:
                     if exc.code != DEFINITION_TAG_MISMATCH:
                         raise
@@ -3779,6 +3829,7 @@ class MCPAggregator(ContextDependent):
                 if server_name not in self._attached_server_names:
                     logger.debug(f"Ignoring tool-list change for unattached server '{server_name}'")
                     return
+                self._mcp_skills.mark_stale(server_name)
                 logger.info(f"Tool list changed for server '{server_name}', refreshing tools")
                 await self._refresh_server_tools(
                     server_name,
